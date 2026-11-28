@@ -734,7 +734,7 @@ class AetherBrowserManager:
 
     def _ping_ui(self) -> bool:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/state", timeout=0.8) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/state", timeout=4.5) as r:
                 return r.status == 200
         except Exception:
             return False
@@ -755,8 +755,14 @@ class AetherBrowserManager:
                     )
                     await asyncio.sleep(0.5)
 
-                # 2. Launch Native Aether Browser Electron Host if not already listening on :3335
-                if not await asyncio.to_thread(self._ping_ui):
+                # 2. Launch Native Aether Browser Electron Host (strictly 1 singleton process!)
+                proc_alive = self.aether_proc is not None and self.aether_proc.poll() is None
+                if proc_alive and not await asyncio.to_thread(self._ping_ui):
+                    for _ in range(40):
+                        await asyncio.sleep(0.5)
+                        if await asyncio.to_thread(self._ping_ui):
+                            break
+                if (self.aether_proc is None or self.aether_proc.poll() is not None) and not await asyncio.to_thread(self._ping_ui):
                     _clean_singleton_locks(LOCAL_AETHER_USER_DATA)
                     electron_bin = AETHER_DIR / "node_modules" / ".bin" / "electron"
                     main_js = AETHER_DIR / "src" / "main" / "colab-aether-main.js"
@@ -788,8 +794,8 @@ class AetherBrowserManager:
                         stdout=log_f,
                         stderr=subprocess.STDOUT,
                     )
-                    for _ in range(45):
-                        await asyncio.sleep(0.3)
+                    for _ in range(90):
+                        await asyncio.sleep(0.5)
                         if await asyncio.to_thread(self._ping_ui):
                             break
 
@@ -807,19 +813,20 @@ class AetherBrowserManager:
         if not self.ready:
             await self.start()
         def _fetch():
-            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/state", timeout=1.5) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/state", timeout=8.0) as r:
                 return json.loads(r.read().decode("utf-8"))
         try:
             return await asyncio.to_thread(_fetch)
         except Exception as exc:
-            self.ready = False
-            return {"ready": False, "error": str(exc), "url": "", "tabs": [], "stats": {}}
+            if self.aether_proc is None or self.aether_proc.poll() is not None:
+                self.ready = False
+            return {"ready": self.ready, "error": str(exc), "url": "", "tabs": [], "stats": {}}
 
     async def get_salience(self) -> dict[str, Any]:
         if not self.ready:
             await self.start()
         def _fetch():
-            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/salience", timeout=4.0) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/salience", timeout=15.0) as r:
                 return json.loads(r.read().decode("utf-8"))
         return await asyncio.to_thread(_fetch)
 
@@ -827,7 +834,7 @@ class AetherBrowserManager:
         if not self.ready:
             await self.start()
         def _fetch():
-            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/frame", timeout=2.0) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{AETHER_UI_PORT}/ui/frame", timeout=6.0) as r:
                 return r.read() if r.status == 200 else b""
         try:
             data = await asyncio.to_thread(_fetch)
@@ -3017,7 +3024,7 @@ REPLICA_HTML = r"""<!DOCTYPE html>
         }
       } catch (e) {}
     }
-    setTimeout(pollBrowserFrame, isBusy ? 240 : 320);
+    setTimeout(pollBrowserFrame, isBusy ? 900 : 1200);
   }
 
   async function pollBrowserState() {
@@ -3041,7 +3048,7 @@ REPLICA_HTML = r"""<!DOCTYPE html>
         }
       } catch (e) {}
     }
-    setTimeout(pollBrowserState, 1400);
+    setTimeout(pollBrowserState, 2600);
   }
 
   async function browserAct(payload) {
